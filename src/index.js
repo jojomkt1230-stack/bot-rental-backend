@@ -26,7 +26,10 @@ const configuredFrontendOrigins = (process.env.FRONTEND_URL || '')
 
 const allowedOrigins = new Set([
   ...configuredFrontendOrigins,
-  'https://bot-rental-omega.vercel.app'
+  'https://bot-cookierun-classic.vercel.app',
+  'https://bot-rental-omega.vercel.app',
+  'http://127.0.0.1:4173',
+  'http://localhost:4173'
 ]);
 
 if (process.env.NODE_ENV !== 'production') {
@@ -119,4 +122,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, allowedOrigins, corsOptions, startServer };
