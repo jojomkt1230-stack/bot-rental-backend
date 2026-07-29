@@ -155,6 +155,18 @@ router.post('/verify-slip', auth, slipLimiter, upload.single('image'), async (re
     const existingHash = await Topup.findOne({ payloadHash });
     if (existingHash) {
       await Order.updateOne({ orderId }, { $set: { status: 'rejected' } });
+      await Topup.create({
+        orderId: order.orderId,
+        userId: req.user._id,
+        username: req.user.username,
+        amount: order.expectedAmountSatang / 100,
+        amountSatang: order.expectedAmountSatang,
+        diamonds: 0,
+        status: 'duplicate',
+        verifiedBy: 'thunder_v2',
+        adminNote: 'DUPLICATE_PAYLOAD_HASH',
+        processedAt: new Date()
+      });
       await AuditLog.create({
         orderId,
         userId: req.user._id.toString(),
@@ -179,6 +191,21 @@ router.post('/verify-slip', auth, slipLimiter, upload.single('image'), async (re
     if (!thunderRes.success) {
       const finalStatus = thunderRes.statusText === 'pending_review' ? 'pending_review' : 'rejected';
       await Order.updateOne({ orderId }, { $set: { status: finalStatus } });
+
+      // Keep a non-sensitive payment record so every submission is visible in Admin Panel.
+      await Topup.create({
+        orderId: order.orderId,
+        userId: req.user._id,
+        username: req.user.username,
+        amount: order.expectedAmountSatang / 100,
+        amountSatang: order.expectedAmountSatang,
+        diamonds: 0,
+        payloadHash,
+        status: finalStatus,
+        verifiedBy: 'thunder_v2',
+        adminNote: thunderRes.errorDetail || thunderRes.errorCode,
+        processedAt: new Date()
+      });
 
       await AuditLog.create({
         orderId,
