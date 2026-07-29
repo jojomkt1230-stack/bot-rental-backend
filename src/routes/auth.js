@@ -6,7 +6,11 @@ const rateLimit = require('express-rate-limit');
 const { v4: uuidv4 } = require('uuid');
 const User = require('../models/User');
 const { notifyNewUser } = require('../utils/discord');
-const { createUser, verifyCredentials, initializeStorage } = require('../utils/storage');
+
+function jwtSecret() {
+  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not configured');
+  return process.env.JWT_SECRET;
+}
 
 // Strict rate limiter for auth routes
 const authLimiter = rateLimit({
@@ -43,9 +47,8 @@ router.post('/register', authLimiter, async (req, res) => {
       if (mongoErr?.code === 11000 || /duplicate|already exists/i.test(mongoErr.message || '')) {
         return res.status(409).json({ error: 'ชื่อผู้ใช้นี้ถูกใช้งานแล้ว' });
       }
-      console.warn('Mongo auth register failed, using fallback storage:', mongoErr.message);
-      await initializeStorage();
-      user = await createUser({ username, password });
+      console.error('Mongo auth register failed:', mongoErr.message);
+      return res.status(503).json({ error: 'ระบบฐานข้อมูลไม่พร้อมใช้งาน กรุณาลองใหม่อีกครั้ง' });
     }
 
     notifyNewUser(user.username).catch(() => {});
@@ -81,7 +84,7 @@ router.post('/login', authLimiter, async (req, res) => {
       const sessionToken = uuidv4();
       token = jwt.sign(
         { userId: user._id, role: user.role, sessionToken },
-        process.env.JWT_SECRET || 'fallback_secret',
+        jwtSecret(),
         { expiresIn: '7d' }
       );
 
@@ -89,11 +92,8 @@ router.post('/login', authLimiter, async (req, res) => {
       user.lastLogin = new Date();
       await user.save();
     } catch (mongoErr) {
-      console.warn('Mongo auth login failed, using fallback storage:', mongoErr.message);
-      await initializeStorage();
-      const fallback = await verifyCredentials(username, password);
-      token = fallback.token;
-      user = fallback.user;
+      console.error('Mongo auth login failed:', mongoErr.message);
+      return res.status(503).json({ error: 'ระบบฐานข้อมูลไม่พร้อมใช้งาน กรุณาลองใหม่อีกครั้ง' });
     }
 
     return res.json({
@@ -104,7 +104,8 @@ router.post('/login', authLimiter, async (req, res) => {
         role: user.role,
         diamonds: user.diamonds || 0,
         botExpiry: user.botExpiry
-      }
+      },
+      memberCode: user._id.toString()
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -119,7 +120,7 @@ router.post('/logout', async (req, res) => {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
       const jwt_module = require('jsonwebtoken');
-      const decoded = jwt_module.verify(token, process.env.JWT_SECRET || 'fallback_secret');
+      const decoded = jwt_module.verify(token, jwtSecret());
       const user = await User.findById(decoded.userId);
       if (user) {
         user.sessionToken = null;

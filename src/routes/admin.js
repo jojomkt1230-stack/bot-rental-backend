@@ -42,6 +42,38 @@ router.get('/users/:id', adminAuth, async (req, res) => {
   }
 });
 
+router.patch('/users/:id', adminAuth, async (req, res) => {
+  try {
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,30}$/.test(username)) {
+      return res.status(400).json({ error: 'ชื่อผู้ใช้ต้องมี 3-30 ตัว และใช้เฉพาะ a-z, 0-9, _' });
+    }
+    const duplicate = await User.findOne({ username, _id: { $ne: req.params.id } });
+    if (duplicate) return res.status(409).json({ error: 'ชื่อผู้ใช้นี้ถูกใช้งานแล้ว' });
+    const user = await User.findByIdAndUpdate(req.params.id, { username }, { new: true })
+      .select('-password -sessionToken -activityLog');
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    return res.json({ message: 'อัปเดตชื่อผู้ใช้สำเร็จ', user });
+  } catch (err) {
+    return res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.delete('/users/:id', adminAuth, async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.role === 'admin') return res.status(403).json({ error: 'Cannot delete an admin account' });
+    await Promise.all([
+      User.deleteOne({ _id: user._id }),
+      Topup.deleteMany({ userId: user._id })
+    ]);
+    return res.json({ message: 'ลบบัญชีสมาชิกสำเร็จ' });
+  } catch (err) {
+    return res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // ─── UPDATE user diamonds ─────────────────────────────────────────────────────
 router.patch('/users/:id/diamonds', adminAuth, async (req, res) => {
   try {
@@ -68,16 +100,20 @@ router.patch('/users/:id/diamonds', adminAuth, async (req, res) => {
 router.patch('/users/:id/days', adminAuth, async (req, res) => {
   try {
     const { days, note } = req.body;
+    const amount = Number(days);
+    if (!Number.isFinite(amount) || amount === 0) {
+      return res.status(400).json({ error: 'Invalid duration' });
+    }
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const now = new Date();
     const base = (user.botExpiry && user.botExpiry > now) ? user.botExpiry : now;
-    user.botExpiry = new Date(base.getTime() + parseInt(days) * 24 * 60 * 60 * 1000);
+    user.botExpiry = new Date(base.getTime() + amount * 24 * 60 * 60 * 1000);
 
     user.activityLog.push({
       type: 'admin_adjust',
-      amount: days,
+      amount,
       description: note || `แอดมินปรับวันใช้งาน ${days > 0 ? '+' : ''}${days} วัน`
     });
     await user.save();
@@ -135,7 +171,8 @@ router.patch('/users/:id/toggle-active', adminAuth, async (req, res) => {
 router.post('/mass-compensation', adminAuth, async (req, res) => {
   try {
     const { days, note } = req.body;
-    if (!days || days <= 0) {
+    const amount = Number(days);
+    if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ error: 'กรุณาระบุจำนวนวันที่ถูกต้อง' });
     }
 
@@ -145,10 +182,10 @@ router.post('/mass-compensation', adminAuth, async (req, res) => {
 
     for (const user of users) {
       const base = (user.botExpiry && user.botExpiry > now) ? user.botExpiry : now;
-      user.botExpiry = new Date(base.getTime() + parseInt(days) * 24 * 60 * 60 * 1000);
+      user.botExpiry = new Date(base.getTime() + amount * 24 * 60 * 60 * 1000);
       user.activityLog.push({
         type: 'compensation',
-        amount: days,
+        amount,
         description: note || `ชดเชยวัน ${days} วัน จากแอดมิน`
       });
       await user.save();
@@ -186,10 +223,13 @@ router.get('/topups', adminAuth, async (req, res) => {
 router.patch('/topups/:id', adminAuth, async (req, res) => {
   try {
     const { status, adminNote, diamonds } = req.body;
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid topup status' });
+    }
     const topup = await Topup.findById(req.params.id);
     if (!topup) return res.status(404).json({ error: 'Topup not found' });
 
-    if (topup.status !== 'pending') {
+    if (!['pending', 'pending_review'].includes(topup.status)) {
       return res.status(400).json({ error: 'Topup already processed' });
     }
 
@@ -199,7 +239,9 @@ router.patch('/topups/:id', adminAuth, async (req, res) => {
     topup.processedAt = new Date();
 
     if (status === 'approved') {
-      const diamondAmount = diamonds || Math.floor(topup.amount);
+      const diamondAmount = Number.isFinite(Number(diamonds))
+        ? Math.max(0, Number(diamonds))
+        : Math.floor(topup.amount);
       topup.diamonds = diamondAmount;
       
       const user = await User.findById(topup.userId);

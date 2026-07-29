@@ -11,7 +11,7 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
-      - key: SLIP_API_KEY
+      - key: THUNDER_API_KEY
         sync: false
       - key: DISCORD_WEBHOOK_URL
         sync: false

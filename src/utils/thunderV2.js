@@ -8,13 +8,13 @@ const fs = require('fs');
  * Strictly enforces all 11+ Fail-Closed security criteria.
  */
 async function verifySlipThunderV2({ filePath, fileName, mimeType, orderId, expectedAmountSatang, orderCreatedAt }) {
-  const apiKey = process.env.THUNDER_API_KEY;
+  const apiKey = process.env.THUNDER_API_KEY || process.env.SLIP_API_KEY;
 
   if (!apiKey) {
     return {
       success: false,
       errorCode: 'MISSING_API_KEY',
-      errorDetail: 'THUNDER_API_KEY is not configured in backend environment variables'
+      errorDetail: 'THUNDER_API_KEY (or legacy SLIP_API_KEY) is not configured in backend environment variables'
     };
   }
 

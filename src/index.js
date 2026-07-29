@@ -81,10 +81,16 @@ app.use('/api/admin', require('./routes/admin'));
 app.use('/api/topup', require('./routes/topup'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/bot', require('./routes/bot'));
+app.use('/api/license', require('./routes/license'));
 
 // ─── Health Check ────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'OK', timestamp: new Date().toISOString() });
+  const database = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
+  res.status(database === 'connected' ? 200 : 503).json({
+    status: database === 'connected' ? 'OK' : 'DEGRADED',
+    database,
+    timestamp: new Date().toISOString()
+  });
 });
 
 // ─── 404 Handler ─────────────────────────────────────────────────────────────
@@ -101,10 +107,16 @@ app.use((err, req, res, next) => {
 // ─── Database Connection & Server Start ──────────────────────────────────────
 async function startServer() {
   try {
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/bot_rental');
+    if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not configured');
+    if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not configured');
+    await mongoose.connect(process.env.MONGODB_URI, {
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
+      family: 4
+    });
     console.log('✅ MongoDB Connected');
   } catch (err) {
-    console.warn('⚠️ MongoDB not available, running in fallback mode:', err.message);
+    console.error('MongoDB is required but unavailable:', err.message);
   }
 
   try {
