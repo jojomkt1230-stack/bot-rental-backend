@@ -77,11 +77,13 @@ app.use('/api/', globalLimiter);
 // ─── Routes ─────────────────────────────────────────────────────────────────
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/member', require('./routes/users'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/topup', require('./routes/topup'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/bot', require('./routes/bot'));
 app.use('/api/license', require('./routes/license'));
+app.use('/api/bridge', require('./routes/bridge'));
 
 // ─── Health Check ────────────────────────────────────────────────────────────
 app.get('/api/health', (req, res) => {
