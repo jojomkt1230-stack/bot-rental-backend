@@ -278,28 +278,101 @@ router.put('/settings/:key', adminAuth, async (req, res) => {
   }
 });
 
+// ─── GET all settings (admin) ─────────────────────────────────────────────────
+// The admin panel's savePaymentPlans()/savePromptPaySettings() reload via this
+// endpoint after saving; it was missing entirely so the reload (and the admin
+// panel's initial load) silently fell back to stale cached values.
+router.get('/settings', adminAuth, async (req, res) => {
+  try {
+    const allSettings = await Settings.find({});
+    const result = {};
+    allSettings.forEach(s => { result[s.key] = s.value; });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ─── BATCH update settings (admin) ─────────────────────────────────────────────
+// savePaymentPlans()/savePromptPaySettings() POST a flat {key: value, ...} body
+// here in one call instead of one PUT /settings/:key per field. This route did
+// not exist, so every save 404'd and no price/PromptPay change ever persisted.
+router.post('/settings', adminAuth, async (req, res) => {
+  try {
+    const entries = Object.entries(req.body || {});
+    if (!entries.length) {
+      return res.status(400).json({ error: 'ไม่มีข้อมูลให้บันทึก' });
+    }
+    await Promise.all(entries.map(([key, value]) =>
+      Settings.findOneAndUpdate({ key }, { value }, { upsert: true, new: true })
+    ));
+    res.json({ message: 'อัปเดตการตั้งค่าสำเร็จ' });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // ─── GET dashboard stats ──────────────────────────────────────────────────────
 router.get('/stats', adminAuth, async (req, res) => {
   try {
     const totalUsers = await User.countDocuments({ role: 'user' });
-    const activeUsers = await User.countDocuments({ 
-      role: 'user', 
-      botExpiry: { $gt: new Date() } 
+    const activeUsers = await User.countDocuments({
+      role: 'user',
+      botExpiry: { $gt: new Date() }
     });
     const pendingTopups = await Topup.countDocuments({ status: 'pending' });
-    const todayTopups = await Topup.aggregate([
-      { $match: { 
-        status: 'approved', 
-        createdAt: { $gte: new Date(new Date().setHours(0, 0, 0, 0)) }
-      }},
-      { $group: { _id: null, total: { $sum: '$amount' } }}
+
+    // The server runs in UTC (Vercel/Render), but "today" for a Thai admin
+    // means the Thailand calendar day -- compute midnight in Asia/Bangkok
+    // explicitly instead of the host's local time, so day/week/month buckets
+    // (and the $dateToString grouping below) don't drift by the UTC+7 offset.
+    const bangkokDateKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok' }).format(new Date());
+    const todayStart = new Date(`${bangkokDateKey}T00:00:00+07:00`);
+    const weekStart = new Date(todayStart);
+    weekStart.setUTCDate(weekStart.getUTCDate() - 6); // last 7 calendar days, today inclusive
+    const monthStart = new Date(todayStart);
+    monthStart.setUTCDate(monthStart.getUTCDate() - 29); // last 30 calendar days, today inclusive
+
+    const [todayTopups, weekTopups, monthTopups, revenueHistory] = await Promise.all([
+      Topup.aggregate([
+        { $match: { status: 'approved', createdAt: { $gte: todayStart } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]),
+      Topup.aggregate([
+        { $match: { status: 'approved', createdAt: { $gte: weekStart } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]),
+      Topup.aggregate([
+        { $match: { status: 'approved', createdAt: { $gte: monthStart } } },
+        { $group: { _id: null, total: { $sum: '$amount' } } }
+      ]),
+      // One row per Thailand calendar day that ever had an approved top-up,
+      // as far back as the collection goes -- powers the daily/weekly/monthly
+      // history view in the admin overview so old revenue isn't just today's
+      // snapshot.
+      Topup.aggregate([
+        { $match: { status: 'approved' } },
+        { $group: {
+          _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Bangkok' } },
+          total: { $sum: '$amount' },
+          count: { $sum: 1 }
+        } },
+        { $sort: { _id: -1 } }
+      ])
     ]);
 
     res.json({
       totalUsers,
       activeUsers,
       pendingTopups,
-      todayRevenue: todayTopups[0]?.total || 0
+      todayRevenue: todayTopups[0]?.total || 0,
+      weekRevenue: weekTopups[0]?.total || 0,
+      monthRevenue: monthTopups[0]?.total || 0,
+      revenueHistory: revenueHistory.map((row) => ({
+        date: row._id,
+        total: row.total,
+        count: row.count
+      }))
     });
   } catch (err) {
     res.status(500).json({ error: 'Server error' });
